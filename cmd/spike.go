@@ -13,7 +13,6 @@ import (
 	dg "github.com/bwmarrin/discordgo"
 	cmds "github.com/philflip12/spikebot/internal/commands"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/sys/windows"
 )
 
 const (
@@ -247,15 +246,6 @@ func waitForKillSig() {
 	sc := make(chan os.Signal, 1)
 	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM)
 	<-sc
-}
-
-func enableTerminalColor() {
-	handle := windows.Handle(os.Stdout.Fd())
-	var mode uint32
-	if windows.GetConsoleMode(handle, &mode) == nil {
-		mode |= windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
-		windows.SetConsoleMode(handle, mode)
-	}
 }
 
 // Colors
