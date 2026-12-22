@@ -8,19 +8,18 @@ import (
 	"strings"
 	"syscall"
 
-	dg "github.com/bwmarrin/discordgo"
-	"github.com/joho/godotenv"
-	cmds "github.com/philflip12/spikebot/internal/commands"
 	log "github.com/sirupsen/logrus"
+
+	"github.com/joho/godotenv"
+	"github.com/philflip12/spikebot/internal/cli"
+	cmds "github.com/philflip12/spikebot/internal/commands"
+	"github.com/philflip12/spikebot/internal/spike"
 )
 
 const (
-	logTimeStampFmt       = "06-01-02 15:04:05" // YYMMDD HH:MM:SS
-	defaultBotTokenPath   = "./.env/BotToken"
-	defaultServerIDsPath  = "./.env/ServerIDs"
-	defaultChannelIDsPath = "./.env/ChannelIDs"
-	defaultLogLevelStr    = "info"
-	usageDialogFmtStr     = `
+	logTimeStampFmt    = "06-01-02 15:04:05" // YYMMDD HH:MM:SS
+	defaultLogLevelStr = "info"
+	usageDialogFmtStr  = `
     SpikeBot [Options...]
 
     Options:
@@ -43,16 +42,14 @@ type programArgs struct {
 	channelIds []string
 }
 
-func main() {
-	// Try to enable colored printing to terminal
-	enableTerminalColor()
-	// Set the logrus logging formatter
-	log.SetFormatter(&log.TextFormatter{
-		ForceColors:     true,
-		FullTimestamp:   true,
-		TimestampFormat: logTimeStampFmt,
-	})
+// Blocks until a kill signal is sent to the program
+func waitForKillSig() {
+	sc := make(chan os.Signal, 1)
+	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM)
+	<-sc
+}
 
+func main() {
 	args := parseFlags()
 
 	// Only accept commands from specified servers and channels
@@ -60,48 +57,56 @@ func main() {
 	cmds.SetChannelIDs(args.channelIds)
 
 	// Start spike and set the servers it will respond to commands from
-	spike := startSpikeSession(args.botToken, []string{args.serverId})
+	spike := spike.StartSpikeSession(args.botToken, args.serverId)
 	defer spike.Close()
 
 	// Register commands for the servers previously specified
-	if err := spike.registerCommmands(cmds.CommandList); err != nil {
+	if err := spike.RegisterCommmands(cmds.CommandList); err != nil {
 		log.Info(err)
 		return
 	}
 	// Remove all registered commands from the servers when spike stops running.
-	defer spike.deregisterCommands()
+	defer spike.DeregisterCommands()
 
-	fmt.Print(spikeAscii)
-	log.Info("Press CTRL-C to stop Spike")
+	cli.Splash()
+	fmt.Println("Press CTRL-C to stop Spike")
+
+	log.Debugf("Guild: %s, Channels: %q, Token: %s\n", args.serverId, args.channelIds, args.botToken)
+
+	if msg, err := spike.ChannelMessageSend(args.channelIds[0], "🏐 Game on!"); err != nil {
+		log.Warnf("Failed to send online msg %s", err.Error())
+	} else if ch, err := spike.Channel(msg.ChannelID); err != nil {
+		log.Warnf("Failed to retrieve details for online msg: %s", err.Error())
+	} else {
+		log.Infof("Sent %q to %s", msg.Content, ch.Name)
+	}
 
 	waitForKillSig()
-	log.Info("Closing Spike")
+
+	log.Info("Game, set, match 👋")
 }
 
 // Reads the command line flags for running the "Spike" discord bot.
 // Kills the program on error or help request.
 func parseFlags() programArgs {
-	var printHelp bool
 	var logLevelStr string
 	var botTokenPath string
 	var serverIDPath string
 	var channelIDPath string
-	flag.BoolVar(&printHelp, "h", false, "")
-	flag.StringVar(&botTokenPath, "t", defaultBotTokenPath, "h")
-	flag.StringVar(&serverIDPath, "s", defaultServerIDsPath, "")
-	flag.StringVar(&channelIDPath, "c", defaultChannelIDsPath, "")
-	flag.StringVar(&logLevelStr, "l", defaultLogLevelStr, "")
-	flag.Usage = func() {
-		log.Fatalf(usageDialogFmtStr, defaultLogLevelStr, defaultBotTokenPath, defaultServerIDsPath, defaultChannelIDsPath)
-	}
+	flag.StringVar(&botTokenPath, "t", "", "default bot token")
+	flag.StringVar(&serverIDPath, "s", "", "discord server ID to connect to")
+	flag.StringVar(&channelIDPath, "c", "", "channel IDs to connect to within server, comma-separated")
+	flag.StringVar(&logLevelStr, "l", defaultLogLevelStr, "log level [debug, info, warn, error, fatal]")
+	// flag.Usage = func() {
+	// 	log.Fatalf(usageDialogFmtStr, defaultLogLevelStr, defaultBotTokenPath, defaultServerIdPath, defaultChannelIDsPath)
+	// }
 	flag.Parse()
 
-	if printHelp {
-		if printHelp {
-			log.Infof(usageDialogFmtStr, defaultLogLevelStr, defaultBotTokenPath, defaultServerIDsPath, defaultChannelIDsPath)
-		}
-		os.Exit(0)
-	}
+	// if printHelp {
+	// 	fmt.Println(flag.Us)
+	// 	log.Infof(usageDialogFmtStr, defaultLogLevelStr, defaultBotTokenPath, defaultServerIdPath, defaultChannelIDsPath)
+	// 	os.Exit(0)
+	// }
 
 	// Set log level according to provided flag or default to info
 	setLogLevel(logLevelStr)
@@ -159,104 +164,13 @@ func setLogLevel(levelStr string) {
 	}
 }
 
-type spikeSession struct {
-	*dg.Session
-	serverIDs []string
+func init() {
+	// Try to enable colored printing to terminal
+	cli.EnableTerminalColor()
+	// Set the logrus logging formatter
+	log.SetFormatter(&log.TextFormatter{
+		ForceColors:     true,
+		FullTimestamp:   true,
+		TimestampFormat: logTimeStampFmt,
+	})
 }
-
-// Connects to the discord server and starts spike using the specified botToken
-func startSpikeSession(botToken string, serverIDs []string) *spikeSession {
-	// Configure the logging of discord go
-	dg.Logger = func(msgL, caller int, format string, a ...interface{}) {
-		// Start any logs from the Discord Go library with "[DG]"
-		format = fmt.Sprintf("[DG] %s", format)
-
-		switch msgL {
-		case dg.LogDebug:
-			log.Debugf(format, a...)
-		case dg.LogInformational:
-			log.Infof(format, a...)
-		case dg.LogWarning:
-			log.Warnf(format, a...)
-		case dg.LogError:
-			log.Errorf(format, a...)
-		}
-	}
-
-	// Create a new Discord session using the provided bot token.
-	session, err := dg.New("Bot " + botToken)
-	if err != nil {
-		log.Fatalf("Error creating Discord session: %v", err)
-	}
-
-	// Set the bot permission requirements ("guild" is the develement equivalent of "server")
-	session.Identify.Intents = dg.IntentGuildMessages | dg.IntentGuilds | dg.IntentGuildMembers
-
-	session.AddHandler(cmds.OnInteractionCreate)
-
-	// Open a websocket connection to Discord and begin listening.
-	err = session.Open()
-	if err != nil {
-		log.Fatalf("Error opening connection: %v", err)
-	}
-
-	return &spikeSession{
-		Session:   session,
-		serverIDs: serverIDs,
-	}
-
-}
-
-func (s *spikeSession) registerCommmands(cmds []*dg.ApplicationCommand) error {
-	for _, serverID := range s.serverIDs {
-		_, err := s.ApplicationCommandBulkOverwrite(s.State.User.ID, serverID, cmds)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *spikeSession) deregisterCommands() {
-	for _, serverID := range s.serverIDs {
-		s.ApplicationCommandBulkOverwrite(s.State.User.ID, serverID, nil)
-	}
-}
-
-// blocks until a kill signal is sent to the program such as "CTRL-C"
-func waitForKillSig() {
-	sc := make(chan os.Signal, 1)
-	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM)
-	<-sc
-}
-
-// Colors
-var (
-	white    = "\x1b[0m"
-	gradient = []string{
-		"\x1b[38;2;255;30;15m",
-		"\x1b[38;2;253;40;15m",
-		"\x1b[38;2;251;50;15m",
-		"\x1b[38;2;249;60;15m",
-		"\x1b[38;2;247;70;15m",
-		"\x1b[38;2;245;80;15m",
-		"\x1b[38;2;243;90;15m",
-		"\x1b[38;2;241;100;15m",
-		"\x1b[38;2;239;110;15m",
-		"\x1b[38;2;237;120;15m",
-	}
-)
-
-var spikeAscii = `
-` + gradient[0] + `         @@@@@@             @@@@@@   @@@@@@@   @@@  @@@  @@@  @@@@@@@@            @@@@@@
-` + gradient[1] + `     @@@    @@  @@@        @@@@@@@   @@@@@@@@  @@@  @@@  @@@  @@@@@@@@        @@@    @@  @@@
-` + gradient[2] + `   @@   @@    @@   @@      !@@       @@!  @@@  @@!  @@!  !@@  @@!           @@   @@    @@   @@
-` + gradient[3] + `  @    @@ @@    @@   @     !@!       !@!  @!@  !@!  !@!  @!!  !@!          @    @@ @@    @@   @
-` + gradient[4] + ` @   @@    @@@    @   @    !!@@!!    @!@@!@!   !!@  @!@@!@!   @!!!:!      @   @@    @@@    @   @
-` + gradient[5] + ` @  @    @@   @@@  @  @     !!@!!!   !!@!!!    !!!  !!@!!!    !!!!!:      @  @    @@   @@@  @  @
-` + gradient[6] + `  @@    @@@      @@@@@          !:!  !!:       !!:  !!: :!!   !!:          @@    @@@      @@@@@
-` + gradient[7] + `   @@  @   @@@     @@          !:!   :!:       :!:  :!:  !:!  :!:           @@  @   @@@     @@
-` + gradient[8] + `     @@@      @@@@@        :::: ::    ::        ::   ::  :::   :: ::::        @@@      @@@@@
-` + gradient[9] + `         @@@@@@            :: : :     :        :     :   :::  : :: ::             @@@@@@
-` + white + `
-`

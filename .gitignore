@@ -21,11 +21,13 @@
 go.work
 go.work.sum
 
-# ignore environment variables directory
+# Environment variables
 .env
 
-# ignore persistent data directory
+# Persistent data directory
 persistentData
 persistentData_Backup
+
+# Binaries
 out
 spikebot

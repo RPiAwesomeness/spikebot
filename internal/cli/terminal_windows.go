@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"os"
@@ -6,7 +6,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func enableTerminalColor() {
+func EnableTerminalColor() {
 	handle := windows.Handle(os.Stdout.Fd())
 	var mode uint32
 	if windows.GetConsoleMode(handle, &mode) == nil {
