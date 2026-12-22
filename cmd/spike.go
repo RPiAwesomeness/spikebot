@@ -1,16 +1,15 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	dg "github.com/bwmarrin/discordgo"
+	"github.com/joho/godotenv"
 	cmds "github.com/philflip12/spikebot/internal/commands"
 	log "github.com/sirupsen/logrus"
 )
@@ -40,8 +39,8 @@ const (
 
 type programArgs struct {
 	botToken   string
-	serverIDs  []string
-	channelIDs []string
+	serverId   string
+	channelIds []string
 }
 
 func main() {
@@ -57,11 +56,11 @@ func main() {
 	args := parseFlags()
 
 	// Only accept commands from specified servers and channels
-	cmds.SetServerIDs(args.serverIDs)
-	cmds.SetChannelIDs(args.channelIDs)
+	cmds.SetServerIDs([]string{args.serverId})
+	cmds.SetChannelIDs(args.channelIds)
 
 	// Start spike and set the servers it will respond to commands from
-	spike := startSpikeSession(args.botToken, args.serverIDs)
+	spike := startSpikeSession(args.botToken, []string{args.serverId})
 	defer spike.Close()
 
 	// Register commands for the servers previously specified
@@ -81,7 +80,7 @@ func main() {
 
 // Reads the command line flags for running the "Spike" discord bot.
 // Kills the program on error or help request.
-func parseFlags() *programArgs {
+func parseFlags() programArgs {
 	var printHelp bool
 	var logLevelStr string
 	var botTokenPath string
@@ -107,54 +106,37 @@ func parseFlags() *programArgs {
 	// Set log level according to provided flag or default to info
 	setLogLevel(logLevelStr)
 
-	// Open and read bot token from provided file path or default path
-	botTokenFile, err := os.Open(botTokenPath)
-	if err != nil {
-		log.Fatalf("Failed to open bot token file path '%s'", botTokenPath)
-	}
-	botToken, err := io.ReadAll(botTokenFile)
-	if err != nil {
-		log.Fatalf("Failed to read from bot token file path '%s'", botTokenPath)
+	if err := godotenv.Load(); err != nil {
+		// Do nothing - we have default values
 	}
 
-	// Open and read server ID from provided file path or default path
-	serverIDFile, err := os.Open(serverIDPath)
-	if err != nil {
-		log.Fatalf("Failed to open server ID file path '%s'", serverIDPath)
+	// Get bot token, server ID, and channel IDs
+	botToken := os.Getenv("BOT_TOKEN")
+	if botToken == "" {
+		log.Error("Must set a Discord server ID")
+		os.Exit(1)
 	}
-	serverIDData, err := io.ReadAll(serverIDFile)
-	if err != nil {
-		log.Fatalf("Failed to read from server ID file path '%s'", serverIDPath)
-	}
-	serverReader := bytes.NewBuffer(serverIDData)
-	serverScanner := bufio.NewScanner(serverReader)
-	serverScanner.Split(bufio.ScanLines)
-	serverIDs := []string{}
-	for serverScanner.Scan() {
-		serverIDs = append(serverIDs, serverScanner.Text())
+	serverId := os.Getenv("SERVER_ID")
+	if serverId == "" {
+		log.Error("Must set a Discord server ID")
+		os.Exit(1)
 	}
 
-	// Open and read channel ID from provided file path or default path
-	channelIDFile, err := os.Open(channelIDPath)
-	if err != nil {
-		log.Fatalf("Failed to open channel ID file path '%s'", channelIDPath)
-	}
-	channelIDData, err := io.ReadAll(channelIDFile)
-	if err != nil {
-		log.Fatalf("Failed to read from channel ID file path '%s'", channelIDPath)
-	}
-	channelReader := bytes.NewBuffer(channelIDData)
-	channelScanner := bufio.NewScanner(channelReader)
-	channelScanner.Split(bufio.ScanLines)
-	channelIDs := []string{}
-	for channelScanner.Scan() {
-		channelIDs = append(channelIDs, channelScanner.Text())
+	rawChannelIds := os.Getenv("CHANNEL_IDS")
+	if rawChannelIds == "" {
+		log.Error("Must set a Discord server ID")
+		os.Exit(1)
 	}
 
-	return &programArgs{
+	channelIds := []string{}
+	for _, line := range strings.Split(rawChannelIds, "\n") {
+		channelIds = append(channelIds, line)
+	}
+
+	return programArgs{
 		botToken:   string(botToken),
-		serverIDs:  serverIDs,
-		channelIDs: channelIDs,
+		serverId:   serverId,
+		channelIds: channelIds,
 	}
 }
 
