@@ -31,3 +31,9 @@ persistentData_Backup
 # Binaries
 out
 spikebot
+
+# Local Turso database
+/spikebot.db
+/spikebot.db-*
+*.db
+*.db-wal

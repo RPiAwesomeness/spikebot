@@ -1,0 +1,8 @@
+{
+  "800000000000000001": {"name":"Alex","skill":0,"signed":true},
+  "800000000000000002": {"name":"Zoë O’Neil","skill":99,"signed":true},
+  "800000000000000003": {"name":"Sam","skill":45,"signed":false},
+  "g800000000000000004": {"name":"Renée","skill":60,"signed":true},
+  "800000000000000005": {"name":"Jo","skill":-1,"signed":false},
+  "800000000000000006": {"name":"Avery","skill":30,"signed":true}
+}

@@ -1,5 +1,7 @@
 # Spike Bot
 
+See [current command behavior](docs/current-command-behavior.md) for the command inventory, known defects, and verification limits.
+
 ## Running Spike
 
 From the repository root, create the following configuration files:
